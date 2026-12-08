@@ -1,10 +1,9 @@
 //! CGGMP24 key share refresh
 //!
-//! This crate implements non-threshold refresh from [CGGMP24] Figure 7 and a
-//! threshold (`t`-out-of-`n`) reshare protocol whose same-roster form provides
-//! proactive refresh. Paillier/Pedersen auxiliary regeneration remains a
-//! separate CGGMP24 protocol and must be run by callers when constructing the
-//! resulting complete key shares.
+//! This crate implements share refresh from [CGGMP24] Figure 7 without Paillier/Pedersen
+//! regeneration. Non-threshold (`n`-out-of-`n`) refresh, threshold (`t`-out-of-`n`) refresh,
+//! and threshold (`t`-out-of-`n`) reshare (whose same-roster form provides proactive refresh)
+//! are supported.
 //!
 //! [CGGMP24]: https://ia.cr/2021/060
 
@@ -21,6 +20,8 @@ mod errors;
 pub mod non_threshold;
 /// Threshold (`t`-out-of-`n`) reshare and same-roster refresh
 pub mod reshare;
+/// Threshold (`t`-out-of-`n`) key share refresh
+pub mod threshold;
 mod utils;
 
 /// Protocol progress tracing
@@ -34,7 +35,7 @@ pub mod progress {
 /// Security level parameters
 pub mod security_level {
     #[doc(inline)]
-    pub use cggmp24_keygen::security_level::{
+    pub use cggmp24_keygen::suite::{
         define_security_level, SecurityLevel, SecurityLevel128, SecurityLevel192,
     };
 }
@@ -44,20 +45,21 @@ use alloc::vec::Vec;
 #[doc(inline)]
 pub use key_share::{
     CoreKeyShare as IncompleteKeyShare, DirtyCoreKeyShare as DirtyIncompleteKeyShare, DirtyKeyInfo,
-    InvalidCoreShare, Validate,
+    InvalidCoreShare, Validate, VssSetup,
 };
 
 use crate::errors::IoError;
 use crate::security_level::SecurityLevel;
 
-pub use self::non_threshold::KeyRefreshOutput;
 #[doc(no_inline)]
 pub use self::non_threshold::Msg as NonThresholdMsg;
 #[doc(no_inline)]
 pub use self::reshare::Msg as ReshareMsg;
+#[doc(no_inline)]
+pub use self::threshold::Msg as ThresholdMsg;
 pub use cggmp24_keygen::ExecutionId;
 
-/// Message types for the non-threshold key refresh protocol
+/// Message types for the key refresh protocols
 pub mod msg {
     /// Messages for non-threshold (`n`-out-of-`n`) key refresh
     pub mod non_threshold {
@@ -69,6 +71,21 @@ pub mod msg {
     pub mod reshare {
         pub use crate::reshare::{Msg, MsgCommitment, MsgReliability, MsgShare};
     }
+
+    /// Messages for threshold (`t`-out-of-`n`) key refresh
+    pub mod threshold {
+        pub use crate::threshold::{
+            Msg, MsgReliabilityCheck, MsgRound1, MsgRound2, MsgRound3Broadcast, MsgRound3Unicast,
+        };
+    }
+}
+
+/// Output of a key refresh protocol
+pub struct KeyRefreshOutput<E: generic_ec::Curve, L: SecurityLevel> {
+    /// Refreshed key share
+    pub share: IncompleteKeyShare<E>,
+    /// Ephemeral session identifier XOR'd from all parties' contributions
+    pub rid: L::KappaBytes,
 }
 
 /// Key refresh protocol error
@@ -104,6 +121,9 @@ enum Reason {
     /// Threshold key share passed to non-threshold refresh
     #[displaydoc("threshold key share is not supported by non-threshold key refresh")]
     NotThreshold,
+    /// Additive key share passed to threshold refresh
+    #[displaydoc("additive key share is not supported by threshold key refresh")]
+    ExpectedThresholdShare,
 }
 
 /// Error indicating that caller supplied invalid arguments
@@ -180,6 +200,8 @@ enum Bug {
     ZeroSecret,
     #[displaydoc("unexpected zero public share")]
     ZeroPublic,
+    #[displaydoc("min_signers underflowed")]
+    MinSignersUnderflow,
 }
 
 macro_rules! make_factory {

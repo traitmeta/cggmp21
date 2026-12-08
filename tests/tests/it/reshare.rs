@@ -1,8 +1,7 @@
-use generic_ec::Point;
 use rand::Rng;
 
 use crate::keygen::validate_keygen_output;
-use cggmp24::{key_share::Validate, ExecutionId, IncompleteKeyShare};
+use cggmp24::{key_share::Validate, ExecutionId, IncompleteKeyShare, Suite};
 use cggmp24_key_refresh::reshare::{run_reshare, ReshareConfig};
 
 cggmp24_tests::test_suite! {
@@ -24,7 +23,7 @@ enum ParticipantSetup<E: generic_ec::Curve> {
     Receiver,
 }
 
-fn threshold_reshare_works<E>(
+fn threshold_reshare_works<S: Suite>(
     old_n: u16,
     old_threshold: Option<u16>,
     new_n: u16,
@@ -33,17 +32,14 @@ fn threshold_reshare_works<E>(
     retained_count: u16,
     reliable_broadcast: bool,
 ) where
-    E: generic_ec::Curve + cggmp24_tests::CurveParams,
-    Point<E>: generic_ec::coords::HasAffineX<E>,
-    cggmp24_tests::PrecomputedKeyShares:
-        cggmp24_tests::HasAuxOfLevel<<E as cggmp24_tests::CurveParams>::SecurityLevel>,
+    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<S::SecurityLevel>,
 {
     assert!(dealer_count <= old_n);
     assert!(retained_count <= dealer_count);
     assert!(retained_count <= new_n);
 
     let source_shares = cggmp24_tests::cached::SHARES
-        .get_shares::<E>(old_threshold, old_n, false)
+        .get_shares::<S>(old_threshold, old_n, false)
         .into_iter()
         .map(|share| share.core.clone().validate().unwrap())
         .collect::<Vec<_>>();
@@ -86,7 +82,7 @@ fn threshold_reshare_works<E>(
                 ParticipantSetup::Dealer(share) => Some(share),
                 ParticipantSetup::Receiver => None,
             };
-            run_reshare::<E, _, _, E::SecurityLevel, E::Digest>(
+            run_reshare::<S::Curve, _, _, S::SecurityLevel, S::Digest>(
                 &mut party_rng,
                 party,
                 execution_id,
@@ -108,7 +104,7 @@ fn threshold_reshare_works<E>(
     assert_eq!(new_shares[0].shared_public_key, source_public_key);
     assert_eq!(new_shares[0].min_signers(), new_threshold);
     assert!(new_shares.iter().all(|share| share.vss_setup.is_some()));
-    validate_keygen_output::<E, cggmp24_tests::HdDisabled>(&mut rng, &new_shares);
+    validate_keygen_output(&mut rng, &new_shares, false);
 
     for (position, share) in new_shares.iter().enumerate() {
         assert_eq!(share.i, u16::try_from(position).unwrap());

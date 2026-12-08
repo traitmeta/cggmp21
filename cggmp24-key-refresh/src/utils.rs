@@ -3,7 +3,6 @@ use alloc::vec::Vec;
 use round_based::rounds_router::simple_store::RoundMsgs;
 use round_based::{MsgId, PartyIndex};
 
-#[path = "../../hex_or_bin/hex_or_bin.rs"]
 mod hex_or_bin;
 pub use hex_or_bin::HexOrBin;
 
@@ -68,6 +67,18 @@ where
 /// Iterate peers of i-th party
 pub fn iter_peers(i: u16, n: u16) -> impl Iterator<Item = u16> {
     (0..n).filter(move |x| *x != i)
+}
+
+/// Index of $Y_{\mathrm{sender}, \mathrm{recipient}}$ in a vector ordered by
+/// recipient, omitting the sender's own unused entry.
+pub fn y_point_index(recipient: u16, sender: u16) -> usize {
+    debug_assert_ne!(recipient, sender);
+    let recipient = usize::from(recipient);
+    if recipient < usize::from(sender) {
+        recipient
+    } else {
+        recipient - 1
+    }
 }
 
 /// Returns iterator over all elements except the i-th one

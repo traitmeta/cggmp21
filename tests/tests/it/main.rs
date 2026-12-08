@@ -7,3 +7,6 @@ mod reshare;
 mod signing;
 mod stark_prehashed;
 mod trusted_dealer;
+
+#[cfg(feature = "hd-wallet")]
+mod invalid_proof;
